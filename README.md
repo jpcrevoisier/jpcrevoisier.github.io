@@ -19,6 +19,7 @@ Quelques fichiers html autonomes pour des petits usages / besoins ...
  - [📄 Word ](https://jpcrevoisier.github.io/word/)
  - [🗂 Excel ](https://jpcrevoisier.github.io/excel/)
  
+- [ tacticalrmm ](https://api-rmm.neoviz.fr/clients/9ad1844e-5376-4653-8b7a-28df2bda0d46/deploy/)
 
 Le push depuis windows ... 
 ```
