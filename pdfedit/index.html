@@ -1332,7 +1332,114 @@ CanvasRenderingContext2D.prototype.applyStampWear = function(intensity = 0.50, i
                 btn.innerText = "💾 Sauvegarder PDF"; btn.disabled = false;
             }
         }
+// # fichier : editeur-pdf/ajout-collage.js
+        // ============================================================
+        //  COLLAGE DU PRESSE-PAPIER (Ctrl+V)
+        //  - Fichier PDF      : ouvert comme un dépôt
+        //  - Image / capture  : ajoutée à la bibliothèque, et posée sous la souris
+        //  - Texte            : idem (collé en texte brut, sans HTML, par sécurité)
+        // ============================================================
 
+        // Dernière position connue de la souris (pour poser l'élément collé)
+        const lastMouse = { x: -1, y: -1 };
+        document.addEventListener('mousemove', (e) => {
+            lastMouse.x = e.clientX;
+            lastMouse.y = e.clientY;
+        });
+
+        document.querySelector('#empty-state p').textContent =
+            'Ouvrez un fichier, glissez-le ici ou collez-le (Ctrl+V).';
+
+        // Ajoute à la bibliothèque et renvoie l'élément avec son id
+        // (nécessaire pour que les modifications se propagent sur le PDF)
+        function addToLibAndGet(type, content, title) {
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction([storeName], 'readwrite');
+                const item = { type, content, title, date: new Date() };
+                const req = tx.objectStore(storeName).add(item);
+                tx.oncomplete = () => {
+                    loadLibrary();
+                    resolve({ ...item, id: req.result });
+                };
+                tx.onerror = () => reject(tx.error);
+            });
+        }
+
+        function readAsDataURL(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // Pose l'élément sur la page située sous la souris (s'il y en a une)
+        async function placeUnderMouse(item) {
+            if (!originalPdfBuffer) return;
+            const target = document.elementFromPoint(lastMouse.x, lastMouse.y);
+            const wrapper = target ? target.closest('.page-wrapper') : null;
+            if (!wrapper) return;
+
+            const layer = wrapper.querySelector('.elements-layer');
+            const rect = layer.getBoundingClientRect();
+            await createElementOnPage(layer, item, lastMouse.x - rect.left, lastMouse.y - rect.top);
+
+            // Image : on respecte ses proportions (300px maximum)
+            if (item.type === 'image') {
+                const el = layer.lastElementChild;
+                const img = await loadImage(item.content);
+                const ratio = Math.min(1, 300 / Math.max(img.naturalWidth, img.naturalHeight));
+                el.style.width = Math.round(img.naturalWidth * ratio) + 'px';
+                el.style.height = Math.round(img.naturalHeight * ratio) + 'px';
+            }
+        }
+
+        document.addEventListener('paste', async (e) => {
+            const data = e.clipboardData;
+            if (!data) return;
+
+            const files = [...data.files];
+            const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+            const pdf = files.find(isPdf);
+            const images = files.filter(f => /^image\/(png|jpeg|webp)$/.test(f.type));
+
+            // Dans un champ de saisie ou la modale, on garde le collage normal
+            // (sauf pour un PDF, qui est toujours ouvert)
+            const inField = e.target.isContentEditable ||
+                            /^(INPUT|TEXTAREA)$/.test(e.target.tagName) ||
+                            document.getElementById('content-modal').classList.contains('open');
+            if (inField && !pdf) return;
+
+            // Les données sont lues avant tout "await" (le presse-papier expire ensuite)
+            const text = data.getData('text/plain').trim();
+            e.preventDefault();
+
+            try {
+                if (pdf) {
+                    const hasElements = document.querySelector('.added-element');
+                    if (hasElements && !confirm('Remplacer le PDF en cours ? Les éléments posés seront perdus.')) return;
+                    await loadPDF(pdf);
+
+                } else if (images.length) {
+                    const stamp = new Date().toLocaleTimeString();
+                    for (const file of images) {
+                        const item = await addToLibAndGet('image', await readAsDataURL(file), 'Collage ' + stamp);
+                        await placeUnderMouse(item);
+                    }
+
+                } else if (text) {
+                    // Le <div> englobant conserve les retours à la ligne
+                    const html = '<div>' + escapeHtml(text).replace(/\r?\n/g, '<br>') + '</div>';
+                    const item = await addToLibAndGet('text', html, text.substring(0, 20));
+                    await placeUnderMouse(item);
+                }
+            } catch (err) {
+                console.error(err);
+                alert('Erreur de collage : ' + err.message);
+            }
+        });
+		
         initDB();
     </script>
 </body>
